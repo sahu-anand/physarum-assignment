@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Test double for the task system. Idempotent on the key, like the real create path,
  * and able to fail on demand so tests can stop a release half way.
  */
-final class FakeTaskPlatform implements TaskPlatform {
+public final class FakeTaskPlatform implements TaskPlatform {
 
     private final Map<String, String> taskIdByKey = new ConcurrentHashMap<>();
     private final Map<String, CreateTaskRequest> requestByTaskId = new ConcurrentHashMap<>();
@@ -82,45 +82,45 @@ final class FakeTaskPlatform implements TaskPlatform {
      * Makes the idempotency check behave like ABCA's: a lookup on an eventually consistent index,
      * followed by a separate write. On its own that check does not stop two concurrent creators.
      */
-    void useStaleIdempotencyRead() {
+    public void useStaleIdempotencyRead() {
         staleIdempotencyRead = true;
     }
 
-    void crashOnceBeforeCreate() {
+    public void crashOnceBeforeCreate() {
         crashBeforeCreate.set(true);
     }
 
-    void crashOnceAfterCreate() {
+    public void crashOnceAfterCreate() {
         crashAfterCreate.set(true);
     }
 
-    void rejectEverything(String reason) {
+    public void rejectEverything(String reason) {
         rejectReason = reason;
     }
 
     /** Ends a task and returns the outcome, as the stream event would carry it. */
-    TaskOutcome finish(String taskId, TaskStatus status, Boolean buildPassed) {
+    public TaskOutcome finish(String taskId, TaskStatus status, Boolean buildPassed) {
         CreateTaskRequest req = requestByTaskId.get(taskId);
         TaskOutcome outcome = new TaskOutcome(taskId, status, buildPassed, "agent/" + req.nodeId());
         outcomes.put(taskId, outcome);
         return outcome;
     }
 
-    TaskOutcome succeed(String taskId) {
+    public TaskOutcome succeed(String taskId) {
         return finish(taskId, TaskStatus.COMPLETED, true);
     }
 
     // ---- observations
 
-    int tasksCreated() {
+    public int tasksCreated() {
         return createdOrder.size();
     }
 
-    int createCalls() {
+    public int createCalls() {
         return createCalls.get();
     }
 
-    List<CreateTaskRequest> requests() {
+    public List<CreateTaskRequest> requests() {
         List<CreateTaskRequest> out = new ArrayList<>();
         for (String id : createdOrder) {
             out.add(requestByTaskId.get(id));
@@ -128,11 +128,11 @@ final class FakeTaskPlatform implements TaskPlatform {
         return out;
     }
 
-    CreateTaskRequest requestFor(String nodeId) {
+    public CreateTaskRequest requestFor(String nodeId) {
         return requests().stream().filter(r -> r.nodeId().equals(nodeId)).findFirst().orElseThrow();
     }
 
-    String taskIdFor(String nodeId) {
+    public String taskIdFor(String nodeId) {
         return requestByTaskId.entrySet().stream()
                 .filter(e -> e.getValue().nodeId().equals(nodeId))
                 .map(Map.Entry::getKey).findFirst().orElseThrow();

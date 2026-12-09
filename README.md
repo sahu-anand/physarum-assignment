@@ -15,7 +15,7 @@ Needs JDK 21 or newer and Maven. There are no dependencies other than JUnit.
 mvn test
 ```
 
-60 tests, all in memory, a few seconds.
+99 tests, all in memory, a few seconds.
 
 ## What is here
 
@@ -24,6 +24,8 @@ mvn test
 | E1. Task dependencies | `takehome.e1` | `GraphService.java`, then `GraphServiceTest.java` |
 | E5. Ask a person before a risky action | `takehome.e5` | `ApprovalService.java`, then `ApprovalServiceTest.java` |
 | P2. Trace one request, replay it safely | `takehome.p2` | `ChatPipeline.java`, `ReplayHarness.java`, then `TracingAndReplayTest.java` |
+| J1. The three tests for the AI answer to E1 | `takehome.j1` (test sources) | `J1ThreeTests.java`, then `J1NaiveSchedulerTest.java` |
+| J2. Secure rewrite of the invoice tool | `takehome.j2` | `InvoiceTool.java`, then `InvoiceToolTest.java` |
 
 Everything is plain Java with in-memory stores. Each store has the one property that matters in
 the real system, a conditional write, so the concurrency behaviour is the same as it would be on
@@ -111,8 +113,47 @@ idempotency key for the payment so a retry after a timeout cannot pay twice.
 `ChatPipeline` can be built with no memory gateway. That is the chat agent as the platform ships
 it today, and the tests use it to show the diagnosis and the "replay with history added" check.
 
+## J1. The three tests (`takehome.j1`, test sources only)
+
+The AI answer was: add a `depends_on` list to each task, and run a scheduled function every minute
+that scans all tasks and starts any whose dependencies are COMPLETED.
+
+`NaiveScheduler.java` is that answer written out literally. Where the answer is silent, it does the
+simplest thing. The same three tests then run against both implementations:
+
+| Test | Against the AI answer (`J1NaiveSchedulerTest`) | Against E1 (`J1ThreeTests`) |
+|---|---|---|
+| 1. Start exactly once | Four overlapping scans start B more than once | 32 overlapping sweeps create one task B. A crash between claim and create still ends with one |
+| 2. What "finished" means | COMPLETED with a failed build starts B. A failed A leaves B waiting forever. B starts from `main` | Failed build or failed A skips B with a reason. B starts from A's branch. Under the MERGED gate an open PR is not enough |
+| 3. Validation and scale | A cycle is accepted and nothing ever starts. One pass reads all 20,011 rows | Cycle and unknown id are rejected at submit. A sweep over 20,000 finished graphs reads at most 50 rows |
+
+The tests on the AI answer pass by asserting the defect, so the build stays green and the evidence
+stays in the repo. Each such assertion is marked `DEFECT`.
+
+## J2. Secure invoice tool (`takehome.j2`)
+
+The AI-written tool built the URL from a model value, used a shared admin key from a `.env` in the
+repo, stored the user's token in the task record and logged request headers on failure.
+`VulnerableInvoiceTool.java` (test sources) is that tool, and `VulnerableInvoiceToolTest` shows each
+problem happening. `InvoiceTool.java` is the rewrite:
+
+- The model supplies one value, the invoice id, and it must match `INV-[0-9]{1,12}`. Anything else
+  is rejected before a network call.
+- Scheme, host and path template are configuration. The base URL must be https and on an allow-list.
+- The customer comes from the platform's verified identity and is part of the request path, so the
+  billing service does the authorising. The tool checks the answer again as a second layer.
+- "Not yours" and "does not exist" give the same answer, and the attempt is logged.
+- The credential is fetched per caller at call time. It must be read-only and unexpired. A broader
+  one is refused and never sent.
+- `SafeLog` writes only an allow-list of fields and redacts values. Headers cannot be logged.
+- `TaskContext` holds ids and a credential reference. It has no field for a token.
+- `SecretScanner` fails the build on a committed `.env` or a key-like assignment, and this repo is
+  scanned by its own test.
+
 ## What is not here
 
 - No HTTP handlers, authentication or real database. The services are the logic behind them.
 - No real model or payment provider. Tests use small fakes with fixed behaviour.
+- J2 has no real HTTP client. `BillingClient` is the port, and its contract (GET only, no redirects,
+  timeout, size limit) is stated on the interface and not enforced by this code.
 - E1 does not rebuild started dependents when a predecessor's branch changes (ABCA's restack).
